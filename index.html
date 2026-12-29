@@ -200,7 +200,10 @@
     .animation{padding:76px 0 6px}
     .anim-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:16px;align-items:start}
     .anim-card{position:relative;margin:0;padding:10px 10px 16px;background:linear-gradient(165deg,#fff8e8,#f7e7c7);border:1px solid rgba(255,217,138,.35);border-radius:24px;box-shadow:0 18px 44px rgba(0,0,0,.24)}
-    .anim-card video{display:block;width:100%;height:auto;object-fit:contain;background:#0b272c;border-radius:16px}
+    .anim-card video{display:block;width:100%;height:auto;object-fit:contain;background:#0b272c;border-radius:16px;cursor:pointer}
+    .anim-card video:focus-visible{outline:3px solid var(--gold);outline-offset:3px}
+    .anim-play{position:absolute;top:20px;right:20px;display:none;align-items:center;gap:6px;padding:7px 13px;border-radius:999px;background:rgba(7,25,29,.78);color:var(--gold-2);font-size:.85rem;font-weight:700;pointer-events:none}
+    .anim-card.is-paused .anim-play{display:inline-flex}
     .anim-card figcaption{padding:14px 6px 0;color:#4a3512;line-height:1.65}
     .anim-card figcaption .anim-head{display:flex;align-items:baseline;gap:9px}
     .anim-card figcaption .anim-no{font-family:"Noto Serif TC",serif;font-weight:900;color:#b07d1e;font-size:.95rem}
@@ -694,7 +697,7 @@
             </figcaption>
           </figure>
         </div>
-        <p class="anim-note"><strong>七格到齊：</strong>待機、工作、製作、升級、醒來、連線中、等待中。之後阿波牧司學會新動作，也會一格一格加進這裡。</p>
+        <p class="anim-note"><strong>七格到齊：</strong>待機、工作、製作、升級、醒來、連線中、等待中。之後阿波牧司學會新動作，也會一格一格加進這裡。如果某一格沒有自己動起來，點一下畫面就會播放。</p>
       </section>
 
       <section class="friends" id="friends" aria-labelledby="friends-title">
@@ -1016,23 +1019,85 @@
         });
       });
 
+      // 單檔匯出時影片可能被內嵌成 data:application/octet-stream，瀏覽器會不認得
+      // 這是影片而只顯示封面；把型別改回 video/mp4 再重新載入，九支影片一起修。
+      Array.prototype.slice.call(document.querySelectorAll('video')).forEach(function (video) {
+        var src = video.getAttribute('src') || '';
+        if (src.indexOf('data:application/octet-stream') === 0) {
+          var comma = src.indexOf(',');
+          if (comma > -1) {
+            var isBase64 = /;base64$/i.test(src.slice(0, comma));
+            video.setAttribute('src', 'data:video/mp4' + (isBase64 ? ';base64' : '') + src.slice(comma));
+            video.load();
+          }
+        }
+      });
+
       var animVideos = Array.prototype.slice.call(document.querySelectorAll('.anim-card video'));
       var reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+      function tryPlayAnim(video) {
+        video.muted = true;
+        var playPromise = video.play();
+        if (playPromise && playPromise.catch) playPromise.catch(function () { updateAnimBadge(video); });
+      }
+      function updateAnimBadge(video) {
+        var card = video.closest ? video.closest('.anim-card') : null;
+        if (card) card.classList.toggle('is-paused', video.paused && video.getAttribute('data-in-view') === 'true');
+      }
       function syncAnimVideos() {
         animVideos.forEach(function (video) {
-          if (reduceMotion.matches) {
+          var inView = video.getAttribute('data-in-view') === 'true';
+          var userPlayed = video.getAttribute('data-user-played') === 'true';
+          if (!inView || video.getAttribute('data-user-paused') === 'true') {
             video.pause();
-          } else if (video.getAttribute('data-in-view') === 'true') {
-            var playPromise = video.play();
-            if (playPromise && playPromise.catch) playPromise.catch(function () {});
+          } else if (reduceMotion.matches && !userPlayed) {
+            video.pause();
+          } else if (video.paused) {
+            tryPlayAnim(video);
           }
+          updateAnimBadge(video);
         });
       }
+      animVideos.forEach(function (video) {
+        video.muted = true;
+        video.defaultMuted = true;
+        video.playsInline = true;
+        video.setAttribute('tabindex', '0');
+        video.setAttribute('title', '點一下播放或暫停');
+        var badge = document.createElement('span');
+        badge.className = 'anim-play';
+        badge.setAttribute('aria-hidden', 'true');
+        badge.textContent = '▶ 點一下播放';
+        if (video.parentNode) video.parentNode.appendChild(badge);
+        function toggleAnim() {
+          if (video.paused) {
+            video.setAttribute('data-user-played', 'true');
+            video.removeAttribute('data-user-paused');
+            tryPlayAnim(video);
+          } else {
+            video.setAttribute('data-user-paused', 'true');
+            video.pause();
+          }
+          updateAnimBadge(video);
+        }
+        video.addEventListener('click', toggleAnim);
+        video.addEventListener('keydown', function (event) {
+          if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault();
+            toggleAnim();
+          }
+        });
+        video.addEventListener('play', function () { updateAnimBadge(video); });
+        video.addEventListener('pause', function () { updateAnimBadge(video); });
+        video.addEventListener('canplay', function () {
+          if (video.getAttribute('data-in-view') === 'true') syncAnimVideos();
+        });
+      });
       if ('IntersectionObserver' in window) {
         var animObserver = new IntersectionObserver(function (entries) {
           entries.forEach(function (entry) {
             entry.target.setAttribute('data-in-view', String(entry.isIntersecting));
-            if (!entry.isIntersecting) entry.target.pause();
+            if (!entry.isIntersecting) entry.target.removeAttribute('data-user-paused');
           });
           syncAnimVideos();
         }, { rootMargin: '120px 0px' });
@@ -1042,6 +1107,17 @@
         syncAnimVideos();
       }
       if (reduceMotion.addEventListener) reduceMotion.addEventListener('change', syncAnimVideos);
+      // 自動播放被瀏覽器或省電模式擋下時，回到頁面或第一次觸碰就再試一次。
+      document.addEventListener('visibilitychange', function () {
+        if (!document.hidden) syncAnimVideos();
+      });
+      window.addEventListener('pageshow', syncAnimVideos);
+      ['pointerdown', 'touchstart', 'keydown'].forEach(function (type) {
+        document.addEventListener(type, function (event) {
+          // 點在動態造型本身時交給切換播放處理，避免重試和切換互相打架。
+          if (animVideos.indexOf(event.target) === -1) syncAnimVideos();
+        }, { passive: true });
+      });
 
       Array.prototype.slice.call(document.querySelectorAll('[data-category-link]')).forEach(function (link) {
         link.addEventListener('click', function () {
